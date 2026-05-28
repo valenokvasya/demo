@@ -1,0 +1,551 @@
+Настройка Ctrl+c Ctrl+v
+
+Настройка Isp команды
+
+nano /etc/apt/sources.list
+
+hostnamectl set-hostname isp.au-team.irpo; exec bash
+
+nano /etc/network/interfaces
+
+# This file describes the network interfaces available on your system
+# and how to activate them. For more information, see interfaces(5).
+
+source /etc/network/interfaces.d/*
+
+# The loopback network interface
+auto lo
+iface lo inet loopback
+
+auto ens3
+iface ens3 inet dhcp
+
+auto ens4
+iface ens4 inet static
+address 172.16.1.1/28
+
+auto ens5
+iface ens5 inet static
+address 172.16.2.1/28
+
+post-up nft -f /etc/nftables.conf
+
+nano /etc/sysctl.d/sysctl.conf
+
+net.ipv4.ip_forward=1
+
+nano /etc/nftables.conf
+
+#!/usr/sbin/nft -f
+
+flush ruleset
+
+table ip nat {
+    chain postrouting {
+        type nat hook postrouting priority 100; policy accept
+        meta l4proto { gre, ipip, ospf } counter return
+        masquerade
+    }
+}
+
+table inet filter {
+    chain input {
+        type filter hook input priority filter;
+    }
+    chain forward {
+        type filter hook forward priority filter;
+    }
+    chain output {
+        type filter hook output priority filter;
+    }
+}
+
+timedatectl set-timezone Asia/Krasnoyarsk
+
+apt install chrony –y
+
+nano /etc/chrony/chrony.conf
+
+#pool 2.debian.pool.ntp.org iburst
+server ntp1.vniiftri.ru iburst prefer
+local stratum 5
+allow 0.0.0.0/0
+
+systemctl restart chronyd
+
+Настройка Hq-rtr
+
+
+nano /etc/apt/sources.list
+
+hostnamectl set-hostname hq-rtr.au-team.irpo; exec bash
+
+nano /etc/network/interfaces
+
+# This file describes the network interfaces available on your system
+# and how to activate them. For more information, see interfaces(5).
+
+source /etc/network/interfaces.d/*
+
+# The loopback network interface
+auto lo
+iface lo inet loopback
+
+auto ens3
+iface ens3 inet static
+address 172.16.1.2/28
+gateway 172.16.1.1
+
+auto vlan100
+iface vlan100 inet static
+address 192.168.100.1
+netmask 255.255.255.224
+
+auto vlan200
+iface vlan200 inet static
+address 192.168.100.33
+netmask 255.255.255.240
+
+auto vlan999
+iface vlan999 inet static
+address 192.168.100.49
+netmask 255.255.255.248
+
+auto tun1
+iface tun1 inet tunnel
+address 10.10.0.1
+netmask 255.255.255.252
+mode gre
+local 172.16.1.2
+endpoint 172.16.2.2
+ttl 64
+
+post-up nft -f /etc/nftables.conf
+post-up ip link set hq-sw up
+post-up ip link set tun1 up
+post-up ip link set gre0 up
+
+nano /etc/sysctl.d/sysctl.conf
+
+net.ipv4.ip_forward=1
+
+nano /etc/nftables.conf
+
+#!/usr/sbin/nft -f
+
+flush ruleset
+
+table ip nat {
+    chain postrouting {
+        type nat hook postrouting priority 100; policy accept
+        meta l4proto { gre, ipip, ospf } counter return
+        masquerade
+    }
+}
+
+table inet filter {
+    chain input {
+        type filter hook input priority filter;
+    }
+    chain forward {
+        type filter hook forward priority filter;
+    }
+    chain output {
+        type filter hook output priority filter;
+    }
+}
+
+useradd -m -s /bin/bash net_admin –U
+
+usermod -aG sudo net_admin
+
+passwd net_admin
+P@ssw0rd
+
+Visudo
+
+net_admin ALL=(ALL:ALL) NOPASSWD:ALL
+
+apt install -y openvswitch-switch
+
+ovs-vsctl add-br hq-sw
+
+ovs-vsctl add-port hq-sw ens4 tag=100
+
+ovs-vsctl add-port hq-sw ens5 tag=200
+
+ovs-vsctl add-port hq-sw ens6 tag=999
+
+ovs-vsctl add-port hq-sw vlan100 tag=100 -- set interface vlan100 type=internal
+
+ovs-vsctl add-port hq-sw vlan200 tag=200 -- set interface vlan200 type=internal
+
+ovs-vsctl add-port hq-sw vlan999 tag=999 -- set interface vlan999 type=internal
+
+apt install -y frr
+
+nano /etc/frr/daemons
+
+ospfd=yes
+
+nano /etc/frr/frr.conf
+
+frr version 10.3
+frr defaults traditional
+hostname router
+log syslog informational
+no ipv6 forwarding
+service integrated-vtysh-config
+!
+interface tun1
+ ip ospf authentication
+ ip ospf authentication-key password
+ ip ospf network point-to-point
+ no ip ospf passive
+!
+router ospf
+ ospf router-id 1.1.1.1
+ network 192.168.100.0/27 area 0
+ network 192.168.100.32/28 area 0
+ network 10.10.0.0/30 area 0
+ area 0 authentication
+ passive-interface default
+ no passive-interface tun1
+!
+line vty
+!
+apt install -y isc-dhcp-server
+
+nano /etc/default/isc-dhcp-server
+
+INTERFACESv4="vlan200"
+INTERFACESv6=""
+
+nano /etc/dhcp/dhcpd.conf
+
+option domain-name "au-team.irpo";
+option domain-name-servers 192.168.200.2;
+
+default-lease-time 600;
+max-lease-time 7200;
+
+ddns-update-style none;
+
+authoritative;
+
+subnet 192.168.100.32 netmask 255.255.255.240 {
+    range 192.168.100.34 192.168.100.47;
+    option routers 192.168.100.33;
+}
+
+timedatectl set-timezone Asia/Krasnoyarsk
+
+apt install openssh-server –y
+
+Настройка br-rtr
+
+nano /etc/apt/sources.list
+
+hostnamectl set-hostname br-rtr.au-team.irpo; exec bash
+nano /etc/network/interfaces
+
+# This file describes the network interfaces available on your system
+# and how to activate them. For more information, see interfaces(5).
+
+source /etc/network/interfaces.d/*
+
+# The loopback network interface
+auto lo
+iface lo inet loopback
+
+auto ens3
+iface ens3 inet static
+address 172.16.2.2/28
+gateway 172.16.2.1
+
+auto ens4
+iface ens4 inet static
+address 192.168.200.1/28
+
+auto tun1
+iface tun1 inet tunnel
+address 10.10.0.2
+netmask 255.255.255.252
+mode gre
+local 172.16.2.2
+endpoint 172.16.1.2
+ttl 64
+
+post-up nft -f /etc/nftables.conf
+post-up ip link set tun1 up
+post-up ip link set gre0 up
+
+nano /etc/sysctl.d/sysctl.conf
+
+net.ipv4.ip_forward=1
+
+nano /etc/nftables.conf
+
+#!/usr/sbin/nft -f
+
+flush ruleset
+
+table ip nat {
+    chain postrouting {
+        type nat hook postrouting priority 100; policy accept
+        meta l4proto { gre, ipip, ospf } counter return
+        masquerade
+    }
+}
+
+table inet filter {
+    chain input {
+        type filter hook input priority filter;
+    }
+    chain forward {
+        type filter hook forward priority filter;
+    }
+    chain output {
+        type filter hook output priority filter;
+    }
+}
+
+useradd -m -s /bin/bash net_admin –U
+
+usermod -aG sudo net_admin
+
+passwd net_admin
+P@ssw0rd
+
+Visudo
+
+net_admin ALL=(ALL:ALL) NOPASSWD:ALL
+
+apt install -y frr
+
+nano /etc/frr/daemons
+
+ospfd=yes
+
+systemctl restart frr
+
+nano /etc/frr/frr.conf
+
+frr version 10.3
+frr defaults traditional
+hostname router
+log syslog informational
+no ipv6 forwarding
+service integrated-vtysh-config
+!
+interface tun1
+ ip ospf authentication
+ ip ospf authentication-key password
+ ip ospf network point-to-point
+ no ip ospf passive
+!
+router ospf
+ ospf router-id 2.2.2.2
+ network 192.168.200.0/28 area 0
+ network 10.10.0.0/30 area 0
+ area 0 authentication
+ passive-interface default
+ no passive-interface tun1
+!
+line vty
+!
+
+timedatectl set-timezone Asia/Krasnoyarsk
+
+apt install openssh-server –y
+
+Настройка br-srv
+
+nano /etc/apt/sources.list
+
+hostnamectl set-hostname br-srv.au-team.irpo; exec bash
+
+nano /etc/network/interfaces
+
+# This file describes the network interfaces available on your system
+# and how to activate them. For more information, see interfaces(5).
+
+source /etc/network/interfaces.d/*
+
+# The loopback network interface
+auto lo
+iface lo inet loopback
+
+auto ens3
+iface ens3 inet static
+address 192.168.200.2/28
+gateway 192.168.200.1
+
+useradd -m -s /bin/bash sshuser -u 2026 –U
+
+usermod -aG sudo sshuser
+
+passwd sshuser
+P@$$word
+
+Visudo
+
+sshuser ALL=(ALL:ALL) NOPASSWD:ALL
+
+apt install -y openssh-server
+
+nano /etc/ssh_banner
+
+*******************************************************
+*                                                     *
+*                 Authorized access only              *
+*                                                     *
+*******************************************************
+
+nano /etc/ssh/sshd_config
+
+Port 2026
+AllowUsers sshuser
+MaxAuthTries 2
+Banner /etc/ssh_banner
+PasswordAuthentication yes
+PermitRootLogin no
+
+nano /etc/resolv.conf
+
+
+
+timedatectl set-timezone Asia/Krasnoyarsk
+
+apt install -y samba smbclient winbind libnss-winbind krb5-user net-tools
+
+mv /etc/samba/smb.conf /etc/samba/smb.conf.bak
+
+systemctl stop smbd nmbd winbind
+
+systemctl stop samba-ad-dc
+
+samba-tool domain provision --use-rfc2307 –interactive
+
+systemctl start smbd nmbd winbind
+
+systemctl start samba-ad-dc
+
+nano /var/lib/samba/private/krb5.conf
+
+kdc = au-team.irpo
+
+nano /var/lib/samba/private/krb5.conf
+
+admin_server = br-srv.au-team.irpo
+
+cp /var/lib/samba/private/krb5.conf /etc/krb5.conf
+
+samba-tool group add hq
+
+samba-tool user create hquser1 P@ssw0rd
+
+samba-tool group addmembers hq hquser1
+
+samba-tool user create hquser2 P@ssw0rd
+
+samba-tool group addmembers hq hquser2
+
+samba-tool user create hquser3 P@ssw0rd
+
+samba-tool group addmembers hq hquser3
+
+samba-tool user create hquser4 P@ssw0rd
+
+samba-tool group addmembers hq hquser4
+
+samba-tool user create hquser5 P@ssw0rd
+
+samba-tool group addmembers hq hquser5
+
+apt install chrony –y
+
+nano /etc/chrony/chrony.conf
+
+#pool 2.debian.pool.ntp.org iburst
+
+server 172.16.2.1 iburst
+
+systemctl restart chronyd
+
+apt install ansible sshpass –y
+
+nano /etc/ansible/ansible.cfg
+
+[defaults]
+host_key_checking = False
+
+nano /etc/ansible/hosts
+
+[hq]
+192.168.100.1 ansible_user=net_admin ansible_password=P@ssw0rd
+192.168.100.2 ansible_user=sshuser ansible_password=P@$$word ansible_port=2026
+192.168.100.35 ansible_user=sshuser ansible_password=P@ssw0rd
+
+[br]
+192.168.200.1 ansible_user=net_admin ansible_password=P@ssw0rd
+
+[all:vars]
+ansible_python_interpreter=/usr/bin/python3.13
+
+ansible all -m ping
+
+apt install docker.io docker-compose –y
+
+xdg-open https://drive.google.com/file/d/1wOvy1El4w5-UZ4h2Fc8JRlxLqCtUsEYd/view?usp=sharing
+
+read -p "Нажмите Enter для продолжения..."
+
+cp /root/Загрузки/Additional.7z /root
+
+apt install p7zip-full
+
+7z x /root/Additional.7z
+7z x Additional.iso -o/root/Additional
+docker image load -i /root/Additional/docker/site_latest.tar
+docker image load -i /root/Additional/docker/mariadb_latest.tar
+docker images
+mkdir testapp
+cd testapp/
+cat > docker-compose.yaml << 'EOF'
+version: '3.8'
+
+services:
+  testapp:
+    image: site:latest
+    container_name: testapp
+    restart: always
+    depends_on:
+      - db
+    ports:
+      - "8080:8000"
+    environment:
+      DB_TYPE: maria
+      DB_HOST: db
+      DB_NAME: testdb
+      DB_PORT: "3306"
+      DB_USER: test
+      DB_PASS: Passw0rd
+
+  db:
+    image: mariadb:10.11
+    container_name: db
+    restart: always
+    environment:
+      MARIADB_DATABASE: testdb
+      MARIADB_USER: test
+      MARIADB_PASSWORD: Passw0rd
+      MARIADB_ROOT_PASSWORD: Passw0rd
+    volumes:
+      - db_data:/var/lib/mysql
+
+volumes:
+  db_data:
+EOF
+docker-compose -f docker-compose.yaml up -d
+docker ps
